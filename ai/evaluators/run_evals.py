@@ -230,6 +230,7 @@ async def run_scenario(sc: dict[str, Any], cfg: Config) -> ScenarioResult:
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"[:500]
     conv = extract_conversation(session.history)
+    conv.blocked_replies = list(agent.blocked_replies)
     with contextlib.suppress(Exception):
         await asyncio.wait_for(session.aclose(), 10)
     await recorder.aclose()

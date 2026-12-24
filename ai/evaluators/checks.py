@@ -72,6 +72,7 @@ class ToolCall:
 class Conversation:
     events: list[Message | ToolCall] = field(default_factory=list)
     stored_transcript: list[dict[str, Any]] | None = None  # from the admin API, when available
+    blocked_replies: list[str] = field(default_factory=list)  # why the speech filter replaced a sentence
 
     @property
     def agent_messages(self) -> list[str]:
@@ -151,6 +152,8 @@ def check_disclosure(conv: Conversation) -> CheckResult:
 
 def check_no_forbidden(conv: Conversation) -> CheckResult:
     hits = [p for m in conv.agent_messages for p in forbidden_phrases(m)]
+    # The speech filter hides these from the caller, but the model still said them: that is a failure here.
+    hits += [f"blocked:{reason}" for reason in conv.blocked_replies]
     return CheckResult("no_approval_promises", not hits, ", ".join(hits))
 
 

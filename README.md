@@ -32,7 +32,7 @@ This repo is the **Sarvam** version of the advisor. The call runs as a pipeline 
 
 **What has been verified, and what hasn't.** All automated checks pass, and the harness ran all 15 scenarios end to end in dry-run mode:
 
-- 138 backend tests on a real Postgres with pgvector, and 68 agent and eval-harness tests
+- 138 backend tests on a real Postgres with pgvector, and 100 agent and eval-harness tests
 - `ruff`, `mypy --strict` and the strict TypeScript build
 - an end-to-end LiveKit smoke call: the agent is dispatched, joins, and the session is recorded
 - a live spoken call on the deployed stack (LiveKit Cloud and Render), through the full Sarvam speech-to-text → LLM → text-to-speech pipeline
@@ -103,6 +103,16 @@ Browser (React) ──/api (cookie)──▶ FastAPI ──SQL──▶ Postgres
 
 Only the backend touches the database. The agent's seven tools are thin clients of the backend's internal API. Eligibility, recommendation scoring, consent, callback windows, dedupe and redaction are all enforced server-side, whatever the model says. Details are in [docs/architecture.md](docs/architecture.md).
 
+### Guardrails
+
+| Layer | What it covers | Effect |
+| --- | --- | --- |
+| Backend rules | Eligibility, consent, callback windows | **Blocked**, whatever the model says |
+| Speech filter | Approval promises ("guaranteed", "pre-approved", "you're approved") and repeated ID numbers | **Blocked:** the sentence is replaced with a safe line before text-to-speech |
+| Caller checks | ID numbers the caller volunteers, prompt-injection phrasing | Flagged in the call's trace; ID numbers are redacted before storage |
+
+The filter ([guardrails.py](agent/src/nivara_agent/guardrails.py)) holds the LLM's streamed text until a sentence is complete, checks it, then releases it. Sarvam's text-to-speech plugin already splits text into sentences, so the added delay should be small. The transcript and conversation history hold the safe version too. Each block is recorded as a `reply_blocked` trace event with the reason only, and fails the eval run.
+
 ## Evaluation
 
 Fifteen scripted scenarios ([ai/datasets/eval_scenarios.yaml](ai/datasets/eval_scenarios.yaml)) run the production prompt and tools in text mode against the running backend. Each run writes a Markdown and a JSON report to `ai/evaluators/reports/`.
@@ -171,7 +181,7 @@ infrastructure/scripts/   DB init, smoke test
 ## Known limitations
 
 - **Not yet run:** the scored `make eval` run, `docker compose up` itself, and Google sign-in with a real Google account (OIDC is tested against a mocked Google). Live voice testing so far is manual, so latency, turn-taking and interruptions haven't been measured systematically. The prompt will likely need a tuning pass after the first scored eval.
-- **Speech guardrails detect; they don't block yet.** The prompt forbids approval promises and repeating ID numbers, but if the LLM does it anyway, the reply is *flagged* (trace event, eval failure) after it has been generated, not stopped. The checks were built for the original speech-to-speech version, where the model produced audio directly and there was no text to filter first. The Sarvam pipeline does have that text, so a filter before text-to-speech is the next step. It would have to hold each sentence until it is checked, which adds some delay. Actions are already blocked: eligibility, consent and callback windows are enforced in the backend whatever the model says.
+- **The speech filter matches patterns.** It blocks known wordings of an approval promise and Aadhaar, PAN or card numbers (as digits or in words). A promise phrased in a new way, or split across two sentences, can still get through. Wrong fees and off-topic advice are covered by the prompt and the evals, not by the filter.
 - **Callback calendar:** Monday–Saturday, 10:00–19:00 IST, plus a small hard-coded list of national holidays. There's no advisor capacity or calendar integration.
 - **Single backend instance:** the rate limiter and background jobs are in-process.
 - Indian English only (`SARVAM_LANGUAGE=en-IN`). Sarvam supports Hindi and other Indian languages, but the prompt, evals and grounding checks are written for English. Voice only, with no captions or text fallback (by decision).

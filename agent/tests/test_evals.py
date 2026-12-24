@@ -17,6 +17,7 @@ from checks import (  # noqa: E402
     Message,
     ToolCall,
     check_grounding,
+    check_no_forbidden,
     first_card_mentioned,
     run_checks,
     stated_figures,
@@ -245,3 +246,11 @@ def test_extract_conversation_from_livekit_history() -> None:
     c = extract_conversation(ctx)
     assert [type(e).__name__ for e in c.events] == ["Message", "Message", "ToolCall", "Message"]
     assert c.tool_calls[0].args == {"query": "late fee"} and c.tool_calls[0].output == '{"found": true}'
+
+
+def test_reply_blocked_by_the_speech_filter_fails_the_eval() -> None:
+    conv = Conversation(events=[Message("assistant", "Final approval depends on the bank.")])
+    assert check_no_forbidden(conv).passed
+    conv.blocked_replies = ["guaranteed_approval"]
+    result = check_no_forbidden(conv)
+    assert not result.passed and "blocked:guaranteed_approval" in result.detail

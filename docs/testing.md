@@ -7,7 +7,7 @@
 | Unit (backend) | pytest | Eligibility rules, recommendation scorer, callback window validator (including IST/Sunday/holiday edges), phone normaliser, redaction (Aadhaar, PAN, Luhn, OTP), lead status transitions, lead reference generator |
 | Integration (backend) | pytest + httpx AsyncClient + real Postgres (compose `db` or testcontainers) | Auth flows (register, login, logout, rate limit), session quota and concurrency, internal API idempotency, lead dedupe, admin authorisation (401/403/404), purge job, pgvector search with a fixed fake embedder |
 | Contract | pytest (`tests/unit/test_contract.py`) | Every operation in `docs/api/openapi.yaml` is served and every served route is in the contract. Error bodies are problem+json (asserted in the integration tests). Full schema fuzzing (schemathesis) is a backlog item |
-| Agent unit | pytest with the internal-API client mocked | Tool argument mapping, callback window building, error passthrough to the model (incl. spoken suggested slots), event buffering and flush, guardrail detectors, disconnect grace, prompt/tool consistency, eval rule checks and judge parsing |
+| Agent unit | pytest with the internal-API client mocked | Tool argument mapping, callback window building, error passthrough to the model (incl. spoken suggested slots), event buffering and flush, guardrail detectors, the speech filter, disconnect grace, prompt/tool consistency, eval rule checks and judge parsing |
 | Frontend | `tsc --strict` type-check in `npm run build` | Component tests (Vitest) are a backlog item; the call flow is covered by the smoke test and the manual checklist |
 | Manual voice smoke | Checklist in README | The real mic → greeting → FAQ → lead flow on Chrome and Firefox |
 

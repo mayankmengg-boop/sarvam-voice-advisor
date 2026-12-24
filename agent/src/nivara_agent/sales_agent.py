@@ -3,15 +3,16 @@
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
-from livekit.agents import Agent, RunContext, ToolError, function_tool
+from livekit.agents import Agent, FlushSentinel, ModelSettings, RunContext, ToolError, function_tool, llm
 from pydantic import BeforeValidator
 
 from nivara_agent.backend_client import BackendClient, BackendError
+from nivara_agent.guardrails import SpeechFilter
 from nivara_agent.recorder import EventRecorder
 
 log = logging.getLogger("nivara.agent")
@@ -46,6 +47,7 @@ T = TypeVar("T")
 Maybe = Annotated[T | None, BeforeValidator(_blank_to_none)]
 Stated = Annotated[str, BeforeValidator(_blank_to_none)]
 
+LLMOutput = llm.ChatChunk | str | FlushSentinel
 EndCallback = Callable[[str], Awaitable[None]]
 IST = ZoneInfo("Asia/Kolkata")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -124,6 +126,45 @@ class NivaraSalesAgent(Agent):
         self._recorder = recorder
         self._on_end_call = on_end_call
         self._catalog: dict[str, dict[str, Any]] | None = None
+        self.blocked_replies: list[str] = []  # reasons only; the evals fail a run that has any
+
+    # ---------------- speech filter ----------------
+
+    async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
+    ) -> AsyncIterator[LLMOutput]:
+        """Check every sentence before it is spoken. Filtering the LLM output rather than the TTS input
+        keeps the speech, the transcript and the conversation history the same."""
+        async for item in self._filtered(Agent.default.llm_node(self, chat_ctx, tools, model_settings)):
+            yield item
+
+    async def _filtered(self, stream: AsyncIterable[LLMOutput]) -> AsyncIterator[LLMOutput]:
+        speech = SpeechFilter(self._reply_blocked)
+        async for item in stream:
+            if isinstance(item, str):
+                if safe := speech.feed(item):
+                    yield safe
+                continue
+            if isinstance(item, llm.ChatChunk):
+                delta = item.delta
+                if delta is None:
+                    yield item
+                    continue
+                safe = speech.feed(delta.content) if delta.content else ""
+                if delta.tool_calls:
+                    safe += speech.flush()
+                yield item.model_copy(update={"delta": delta.model_copy(update={"content": safe or None})})
+                continue
+            if safe := speech.flush():
+                yield safe
+            yield item
+        if safe := speech.flush():
+            yield safe
+
+    def _reply_blocked(self, reasons: list[str]) -> None:
+        self.blocked_replies.extend(reasons)
+        self._recorder.event("guardrail", "reply_blocked", {"reasons": reasons})
+        log.warning("reply_blocked", extra={"session_id": self._session_id, "reasons": reasons})
 
     async def _traced(
         self,
