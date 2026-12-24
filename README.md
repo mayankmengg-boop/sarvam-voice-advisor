@@ -28,15 +28,18 @@ This repo is the **Sarvam** version of the advisor. The call runs as a pipeline 
 | S5 | Admin area: dashboard, leads (filters, search, status, notes), calls (transcript, profile, trace), users | ✅ |
 | S6 | Google sign-in (OIDC + PKCE) with account linking | ✅ (tested against a mocked Google) |
 | S7 | Hourly 30-day retention purge | ✅ |
-| S8 | Eval harness, 15 scenarios, rule checks + LLM judge, reports | ✅ (dry-run verified; scored run needs a key) |
+| S8 | Eval harness, 15 scenarios, rule checks + LLM judge, reports | ✅ (dry-run verified; scored run not done yet) |
 
 **What has been verified, and what hasn't.** All automated checks pass, and the harness ran all 15 scenarios end to end in dry-run mode:
 
-- 138 backend tests on a real Postgres with pgvector, and 59 agent and eval-harness tests
+- 138 backend tests on a real Postgres with pgvector, and 68 agent and eval-harness tests
 - `ruff`, `mypy --strict` and the strict TypeScript build
 - an end-to-end LiveKit smoke call: the agent is dispatched, joins, and the session is recorded
+- a live spoken call on the deployed stack (LiveKit Cloud and Render), through the full Sarvam speech-to-text → LLM → text-to-speech pipeline
 
-Not yet done: a spoken conversation with a real OpenAI key, the scored `make eval` run, `docker compose up` itself, and Google sign-in with a real Google account. See [Known limitations](#known-limitations).
+**Found in live testing and fixed:** for details the caller hadn't given, `sarvam-105b` sometimes sent the string `"null"` instead of a real null (for example `card_slug: "null"` on a callback with no card chosen). Validation rejected the whole tool call, so some profile and callback saves failed. The agent now reads `"null"`, `"none"` and empty strings as "not given" for optional fields, and still rejects them for a lead's name, phone and city. Regression tests replay the arguments from that call.
+
+Not yet done: the scored `make eval` run, `docker compose up` itself, and Google sign-in with a real Google account. See [Known limitations](#known-limitations).
 
 The project contract (scope, requirements, domain model, API and DB contracts, plan) is in [docs/](docs/). Start with [docs/project-brief.md](docs/project-brief.md).
 
@@ -128,7 +131,7 @@ make venvs                 # backend/.venv and agent/.venv (Python 3.12) with de
 make test                  # backend tests need a Postgres with pgvector: `docker compose up -d db`
 make lint                  # ruff + mypy --strict + TypeScript
 
-agent/.venv/bin/python -m nivara_agent dev    # needs LIVEKIT_URL/KEY/SECRET, OPENAI_API_KEY, INTERNAL_API_TOKEN
+agent/.venv/bin/python -m nivara_agent dev    # needs LIVEKIT_URL/KEY/SECRET, SARVAM_API_KEY, INTERNAL_API_TOKEN
 cd frontend && npm install && npm run dev     # proxies /api to BACKEND_URL (default http://localhost:8000)
 ```
 
@@ -167,8 +170,8 @@ infrastructure/scripts/   DB init, smoke test
 
 ## Known limitations
 
-- **Not yet exercised with real credentials:** a spoken conversation through the Sarvam pipeline (latency, turn-taking, interruptions and how fees sound all need a listening pass), the scored `make eval` run, `docker compose up` itself, and Google sign-in with a real Google account. Everything around them is tested: the agent tools, the backend, OIDC with a mocked Google, a LiveKit dispatch smoke call, and an eval dry run. The prompt will likely need a tuning pass after the first scored eval.
-- **Guardrails detect; they don't block yet.** Approval promises or an echoed ID are *flagged* (trace event, eval failure), not prevented. With the Sarvam pipeline the LLM's text passes through the agent before speech, so a blocking filter is now possible. Business rules (eligibility, consent, windows) are enforced in the backend regardless.
+- **Not yet run:** the scored `make eval` run, `docker compose up` itself, and Google sign-in with a real Google account (OIDC is tested against a mocked Google). Live voice testing so far is manual, so latency, turn-taking and interruptions haven't been measured systematically. The prompt will likely need a tuning pass after the first scored eval.
+- **Speech guardrails detect; they don't block yet.** The prompt forbids approval promises and repeating ID numbers, but if the LLM does it anyway, the reply is *flagged* (trace event, eval failure) after it has been generated, not stopped. The checks were built for the original speech-to-speech version, where the model produced audio directly and there was no text to filter first. The Sarvam pipeline does have that text, so a filter before text-to-speech is the next step. It would have to hold each sentence until it is checked, which adds some delay. Actions are already blocked: eligibility, consent and callback windows are enforced in the backend whatever the model says.
 - **Callback calendar:** Monday–Saturday, 10:00–19:00 IST, plus a small hard-coded list of national holidays. There's no advisor capacity or calendar integration.
 - **Single backend instance:** the rate limiter and background jobs are in-process.
 - Indian English only (`SARVAM_LANGUAGE=en-IN`). Sarvam supports Hindi and other Indian languages, but the prompt, evals and grounding checks are written for English. Voice only, with no captions or text fallback (by decision).

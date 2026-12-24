@@ -12,7 +12,7 @@ Each slice is vertical: it touches every layer it needs and ends in something de
 Repo layout (`backend/`, `agent/`, `frontend/`, `ai/`, `docs/`, `infrastructure/scripts/`), `docker-compose.yml` with `db`, `livekit`, `backend`, `agent`, `frontend`, plus `.env.example` and a README quick-start. Backend `/healthz` and `/readyz`. Alembic baseline.
 **Verify:** `docker compose up` → `/readyz` 200. The LiveKit WS port answers. The frontend shows the landing page.
 
-### S1. Walking skeleton: voice + grounded FAQ (≈4 h) ← *proves the architecture*: ✅ done (live voice with a real OpenAI key not yet run, see README)
+### S1. Walking skeleton: voice + grounded FAQ (≈4 h) ← *proves the architecture*: ✅ done (live voice call verified on the deployed Sarvam stack)
 - Email/password register and login, cookie, `/me` (FR-AUTH-1, 2, 4).
 - `POST /call-sessions` → room + token + dispatch (FR-CALL-1, 4).
 - Agent worker on OpenAI Realtime: greeting with AI disclosure, `search_knowledge_base` tool, transcript and trace flush, status transitions.

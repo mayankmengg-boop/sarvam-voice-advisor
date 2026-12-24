@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import pytest
 
 os.environ.setdefault("INTERNAL_API_TOKEN", "test-internal-token-0123456789")
 
-from livekit.agents import ToolError  # noqa: E402
+from livekit.agents import RunContext, ToolError  # noqa: E402
+from livekit.agents.llm.utils import prepare_function_arguments  # noqa: E402
 
 from nivara_agent.backend_client import BackendClient, BackendError  # noqa: E402
 from nivara_agent.prompt import load_prompt  # noqa: E402
@@ -517,3 +519,71 @@ async def test_backend_client_keeps_problem_body() -> None:
         await client.create_lead("s1", {})
     assert ei.value.body["suggested_windows"] == [1]
     await client.aclose()
+
+
+# ---------------- "null" strings from the LLM (seen in a live call) ----------------
+
+
+def _parse(tool: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Validate arguments the way the SDK does for a real tool call."""
+    context: Any = RunContext.__new__(RunContext)  # the SDK only checks its type here
+    positional, keyword = prepare_function_arguments(
+        fnc=tool, json_arguments=json.dumps(args), call_ctx=context
+    )
+    names = [n for n in inspect.signature(tool).parameters if n != "self"]
+    return {**dict(zip(names, positional, strict=False)), **keyword}
+
+
+def test_profile_tool_treats_null_strings_as_not_stated() -> None:
+    agent, _, _ = _s2_agent()
+    parsed = _parse(
+        agent.update_customer_profile,
+        {
+            "employment_type": "salaried",
+            "annual_income_inr": "960000",
+            "age": "null",
+            "city": "null",
+            "spend_categories": ["groceries"],
+            "travel_frequency": "null",
+            "existing_cards_count": "0",
+            "cibil_band": "unknown",
+            "primary_goal": " None ",
+        },
+    )
+    assert parsed["annual_income_inr"] == 960000 and parsed["existing_cards_count"] == 0
+    assert parsed["employment_type"] == "salaried" and parsed["cibil_band"] == "unknown"
+    assert all(parsed[k] is None for k in ("age", "city", "travel_frequency", "primary_goal"))
+
+
+CALLBACK_ARGS = {
+    "lead_type": "callback",
+    "full_name": "Asha Rao",
+    "phone": "9876543210",
+    "city": "Mumbai",
+    "consent_confirmed": True,
+    "summary": "Wants a callback.",
+    "card_slug": "null",
+    "callback_date": "2026-12-28",
+    "callback_time": "10:00",
+    "callback_duration_minutes": "30",
+}
+
+
+def test_callback_without_a_card_accepts_null_string() -> None:
+    agent, _, _ = _s2_agent()
+    parsed = _parse(agent.create_lead, CALLBACK_ARGS)
+    assert parsed["card_slug"] is None and parsed["callback_duration_minutes"] == 30
+    assert parsed["city"] == "Mumbai"
+
+
+@pytest.mark.parametrize("field", ["full_name", "phone", "city"])
+def test_lead_rejects_null_string_for_required_details(field: str) -> None:
+    agent, _, _ = _s2_agent()
+    with pytest.raises(ToolError, match=field):
+        _parse(agent.create_lead, {**CALLBACK_ARGS, field: "null"})
+
+
+def test_invalid_card_is_still_rejected() -> None:
+    agent, _, _ = _s2_agent()
+    with pytest.raises(ToolError, match="card_slug"):
+        _parse(agent.create_lead, {**CALLBACK_ARGS, "card_slug": "platinum"})

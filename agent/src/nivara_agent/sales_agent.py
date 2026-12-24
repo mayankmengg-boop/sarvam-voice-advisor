@@ -5,10 +5,11 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
 from livekit.agents import Agent, RunContext, ToolError, function_tool
+from pydantic import BeforeValidator
 
 from nivara_agent.backend_client import BackendClient, BackendError
 from nivara_agent.recorder import EventRecorder
@@ -30,6 +31,21 @@ SpendCategory = Literal[
 TravelFrequency = Literal["rarely", "few_times_year", "monthly_plus"]
 CibilBand = Literal["no_history", "lt_650", "650_699", "700_749", "750_plus", "unknown"]
 LeadType = Literal["application", "callback"]
+
+
+def _blank_to_none(value: Any) -> Any:
+    """The Sarvam LLM sometimes sends the string "null" for an unknown field instead of a real null."""
+    if isinstance(value, str) and value.strip().lower() in {"", "null", "none"}:
+        return None
+    return value
+
+
+T = TypeVar("T")
+# Tool argument types. Maybe: optional, and "null" means not given. Stated: required, so "null" is rejected
+# with an error the model can act on (ask the caller) instead of being saved as a name or city.
+Maybe = Annotated[T | None, BeforeValidator(_blank_to_none)]
+Stated = Annotated[str, BeforeValidator(_blank_to_none)]
+
 EndCallback = Callable[[str], Awaitable[None]]
 IST = ZoneInfo("Asia/Kolkata")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -148,7 +164,7 @@ class NivaraSalesAgent(Agent):
 
     @function_tool()
     async def search_knowledge_base(
-        self, context: RunContext[None], query: str, card_slug: CardSlug | None = None
+        self, context: RunContext[None], query: str, card_slug: Maybe[CardSlug] = None
     ) -> dict[str, Any]:
         """Search Nivara Bank's official credit card FAQ knowledge base.
 
@@ -181,15 +197,15 @@ class NivaraSalesAgent(Agent):
     async def update_customer_profile(
         self,
         context: RunContext[None],
-        employment_type: EmploymentType | None = None,
-        annual_income_inr: int | None = None,
-        age: int | None = None,
-        city: str | None = None,
-        spend_categories: list[SpendCategory] | None = None,
-        travel_frequency: TravelFrequency | None = None,
-        existing_cards_count: int | None = None,
-        cibil_band: CibilBand | None = None,
-        primary_goal: str | None = None,
+        employment_type: Maybe[EmploymentType] = None,
+        annual_income_inr: Maybe[int] = None,
+        age: Maybe[int] = None,
+        city: Maybe[str] = None,
+        spend_categories: Maybe[list[SpendCategory]] = None,
+        travel_frequency: Maybe[TravelFrequency] = None,
+        existing_cards_count: Maybe[int] = None,
+        cibil_band: Maybe[CibilBand] = None,
+        primary_goal: Maybe[str] = None,
     ) -> dict[str, Any]:
         """Save what the caller has told you about themselves. Call it as soon as you learn something.
 
@@ -304,15 +320,15 @@ class NivaraSalesAgent(Agent):
         self,
         context: RunContext[None],
         lead_type: LeadType,
-        full_name: str,
-        phone: str,
-        city: str,
+        full_name: Stated,
+        phone: Stated,
+        city: Stated,
         consent_confirmed: bool,
         summary: str,
-        card_slug: CardSlug | None = None,
-        callback_date: str | None = None,
-        callback_time: str | None = None,
-        callback_duration_minutes: int | None = None,
+        card_slug: Maybe[CardSlug] = None,
+        callback_date: Maybe[str] = None,
+        callback_time: Maybe[str] = None,
+        callback_duration_minutes: Maybe[int] = None,
     ) -> dict[str, Any]:
         """Save an application lead or a callback request so a human advisor contacts the caller.
 
